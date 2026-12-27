@@ -1,16 +1,16 @@
 namespace FixCore.Behavioral;
 
 /// Read-only access to the time series FixCore already collects.
-/// Mirrors the shape of IFixCoreRepository.GetTimeSeriesAsync so that this
-/// engine can be rewired to the existing SqliteFixCoreRepository without
-/// changing a line of consumer code.
+/// Returns FixCore.Core-shaped TimeSeriesPoint and SensorMetadata, so at
+/// integration this entire interface collapses to a direct call into
+/// SqliteFixCoreRepository.GetTimeSeriesAsync.
 public interface IBehavioralTelemetryReader
 {
-    Task<IReadOnlyList<BehavioralSensorDescriptor>> ListSensorsAsync(
+    Task<IReadOnlyList<SensorMetadata>> ListSensorsAsync(
         string systemId,
         CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<BehavioralSample>> GetTimeSeriesAsync(
+    Task<IReadOnlyList<TimeSeriesPoint>> GetTimeSeriesAsync(
         string systemId,
         string sensorId,
         DateTimeOffset fromUtc,
@@ -19,11 +19,12 @@ public interface IBehavioralTelemetryReader
         CancellationToken cancellationToken = default);
 }
 
-/// Pure-logic entry point. Takes samples in, returns findings. No I/O.
+/// Pure-logic entry point in the spirit of StorageFindingEngine.Analyze:
+/// measurements in, findings out, no I/O.
 public interface IBehavioralFindingEngine
 {
     IReadOnlyList<BehavioralFinding> Analyze(
-        BehavioralSensorDescriptor sensor,
-        IReadOnlyList<BehavioralSample> samples,
+        SensorMetadata sensor,
+        IReadOnlyList<TimeSeriesPoint> samples,
         BehavioralDetectionOptions? options = null);
 }

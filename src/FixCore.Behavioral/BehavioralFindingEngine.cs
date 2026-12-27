@@ -2,15 +2,18 @@ using System.Globalization;
 
 namespace FixCore.Behavioral;
 
-/// Analyses one sensor's time series against its own recent history
-/// and emits BehavioralFinding instances. Pure logic, no I/O.
-/// Modelled after StorageFindingEngine: measurement in, findings out,
-/// explicit non-diagnostic wording.
+/// Analyses one sensor's time series against its own recent history and
+/// emits BehavioralFinding instances. Pure logic, no I/O.
+///
+/// Shape and discipline parallel FixCore.Core.StorageFindingEngine:
+///   - measurement in, findings out
+///   - explicit non-diagnostic wording
+///   - evidence-bounded confidence (ai-diagnosis-design.md)
 public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
 {
     public IReadOnlyList<BehavioralFinding> Analyze(
-        BehavioralSensorDescriptor sensor,
-        IReadOnlyList<BehavioralSample> samples,
+        SensorMetadata sensor,
+        IReadOnlyList<TimeSeriesPoint> samples,
         BehavioralDetectionOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(sensor);
@@ -19,7 +22,7 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
         var opts = options ?? BehavioralDetectionOptions.Default;
         if (samples.Count == 0) return Array.Empty<BehavioralFinding>();
 
-        var now = samples[^1].TimestampUtc;
+        var now = samples[^1].Timestamp;
         var baselineStart = now - opts.BaselineWindow;
         var detectStart = now - opts.DetectionWindow;
 
@@ -27,11 +30,11 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
         // Detection samples are excluded from the baseline so a sustained
         // anomaly does not silently become the new normal.
         var baselineValues = new List<double>(samples.Count);
-        var detectSamples = new List<BehavioralSample>(16);
+        var detectSamples = new List<TimeSeriesPoint>(16);
         foreach (var s in samples)
         {
-            if (s.TimestampUtc < baselineStart) continue;
-            if (s.TimestampUtc >= detectStart) detectSamples.Add(s);
+            if (s.Timestamp < baselineStart) continue;
+            if (s.Timestamp >= detectStart) detectSamples.Add(s);
             else baselineValues.Add(s.Value);
         }
 
@@ -41,8 +44,7 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
         var (median, mad, count) = RobustBaseline.Compute(
             System.Runtime.InteropServices.CollectionsMarshal.AsSpan(baselineValues));
 
-        // Peak of the detection window only — one finding per sensor per analysis.
-        BehavioralSample peak = detectSamples[0];
+        TimeSeriesPoint peak = detectSamples[0];
         double peakAbsZ = 0;
         foreach (var s in detectSamples)
         {
@@ -55,10 +57,9 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
         var severity = ClassifySeverity(peakAbsZ, opts);
         if (severity is null) return Array.Empty<BehavioralFinding>();
 
-        // Confidence is bounded by baseline maturity, exactly as FixCore's
-        // ai-diagnosis-design requires: we may not increase confidence
-        // beyond what the evidence supports.
-        var maturity = Math.Min(1.0, count / 600.0); // 600 ≈ 10 min at 1 Hz
+        // Confidence is bounded by baseline maturity (how much evidence
+        // we actually have) and by strength (how far above threshold).
+        var maturity = Math.Min(1.0, count / 600.0); // 600 samples ≈ 10 min at 1 Hz
         var strength = Math.Min(1.0, (peakAbsZ - opts.NoticeZ) / (opts.CriticalZ - opts.NoticeZ));
         var confidence = Math.Round(0.4 * maturity + 0.6 * strength, 2);
 
@@ -69,20 +70,20 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
             "This is a behavioural observation, not a definitive hardware diagnosis.";
         var evidence = FormatEvidence(sensor, peak, median, mad, count);
 
-        var finding = new BehavioralFinding(
-            Id: Guid.NewGuid().ToString("N"),
-            SystemId: sensor.SystemId,
-            DeviceId: sensor.DeviceId,
-            SensorId: sensor.SensorId,
-            Severity: severity.Value,
-            Category: "BehaviouralAnomaly",
-            Title: title,
-            Description: description,
-            Evidence: evidence,
-            Confidence: confidence,
-            TimestampUtc: peak.TimestampUtc);
-
-        return new[] { finding };
+        return new[]
+        {
+            new BehavioralFinding(
+                Id: Guid.NewGuid().ToString("N"),
+                DeviceId: sensor.DeviceId,
+                SensorId: sensor.SensorId,
+                Severity: severity.Value,
+                Category: "BehaviouralAnomaly",
+                Title: title,
+                Description: description,
+                Evidence: evidence,
+                Confidence: confidence,
+                TimestampUtc: peak.Timestamp),
+        };
     }
 
     private static BehavioralFindingSeverity? ClassifySeverity(
@@ -95,8 +96,8 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
     }
 
     private static string FormatEvidence(
-        BehavioralSensorDescriptor sensor,
-        BehavioralSample peak,
+        SensorMetadata sensor,
+        TimeSeriesPoint peak,
         double median,
         double mad,
         int baselineCount)
@@ -105,6 +106,6 @@ public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
         return string.Format(inv,
             "Peak {0:0.##} {1} at {2:O}; baseline median {3:0.##} {1}, MAD {4:0.##}, " +
             "{5} baseline samples.",
-            peak.Value, sensor.Unit, peak.TimestampUtc, median, mad, baselineCount);
+            peak.Value, sensor.Unit, peak.Timestamp, median, mad, baselineCount);
     }
 }

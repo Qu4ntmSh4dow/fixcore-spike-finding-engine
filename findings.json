@@ -1,0 +1,28 @@
+[
+  {
+    "Id": "0015efb3c33e4bfabaff22e65d67fc68",
+    "SystemId": "synthetic-system",
+    "DeviceId": "synthetic-device",
+    "SensorId": "synthetic.CPU package load (synthetic)",
+    "Severity": "Critical",
+    "Category": "BehaviouralAnomaly",
+    "Title": "Load \u0022CPU package load (synthetic)\u0022 is above its recent baseline.",
+    "Description": "FixCore detected a reading that is unusually far from this sensor\u0027s own recent history. This is a behavioural observation, not a definitive hardware diagnosis.",
+    "Evidence": "Peak 94 % at 2026-12-27T13:21:02.6248852\u002B00:00; baseline median 11.93 %, MAD 2.13, 1430 baseline samples.",
+    "Confidence": 1,
+    "TimestampUtc": "2026-12-27T13:21:02.6248852+00:00"
+  },
+  {
+    "Id": "a563a73e73fa459085a0cfa5c5d27240",
+    "SystemId": "synthetic-system",
+    "DeviceId": "synthetic-device",
+    "SensorId": "synthetic.Disk C: write throughput (synthetic)",
+    "Severity": "Critical",
+    "Category": "BehaviouralAnomaly",
+    "Title": "Throughput \u0022Disk C: write throughput (synthetic)\u0022 is above its recent baseline.",
+    "Description": "FixCore detected a reading that is unusually far from this sensor\u0027s own recent history. This is a behavioural observation, not a definitive hardware diagnosis.",
+    "Evidence": "Peak 180 MB/s at 2026-12-27T13:21:02.6433617\u002B00:00; baseline median 4.01 MB/s, MAD 0.59, 1430 baseline samples.",
+    "Confidence": 1,
+    "TimestampUtc": "2026-12-27T13:21:02.6433617+00:00"
+  }
+]

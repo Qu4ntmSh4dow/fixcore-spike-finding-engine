@@ -1,24 +1,32 @@
 namespace FixCore.Behavioral;
 
-/// Stable identity of a FixCore sensor. Matches the Sensors table shape.
-public sealed record BehavioralSensorDescriptor(
-    string SystemId,
-    string DeviceId,
-    string SensorId,
-    string Provider,
-    string Category,
-    string Name,
-    string Unit);
+/// Mirrors FixCore.Core.SensorCategory so the engine speaks the same
+/// vocabulary. At integration this record is dropped and the Core enum
+/// is used directly.
+public enum SensorCategory { Temperature, Load, Clock, Power, Voltage, Fan, Memory, Throughput, Other }
 
-/// One reading of one sensor at one point in time.
-public sealed record BehavioralSample(DateTimeOffset TimestampUtc, double Value);
+/// Mirrors FixCore.Core.SensorMetadata. At integration this record is
+/// dropped and Core's own type is used instead; signatures stay unchanged.
+public sealed record SensorMetadata(
+    string SensorId, string DeviceId, string SystemId, string Provider,
+    SensorCategory Category, string Name, string Unit, string HardwarePath);
 
-/// A behavioral anomaly found by comparing a sensor against its own history.
-/// Deliberately parallel to StorageFinding so the UI/UX stay coherent.
-/// Severity and confidence are expressed only to the extent the evidence supports them.
+/// Mirrors FixCore.Core.TimeSeriesPoint. Dropped at integration.
+public sealed record TimeSeriesPoint(DateTimeOffset Timestamp, double Value);
+
+/// Severity levels match FixCore.Core.StorageFindingSeverity exactly, so
+/// the UI can show behavioural findings beside storage ones without a
+/// mapping layer.
+public enum BehavioralFindingSeverity { Notice, Warning, Critical }
+
+/// Shape parallel to FixCore.Core.StorageFinding, with two additions that
+/// are specific to behavioural findings:
+///   - SensorId: a behavioural finding is always about a single sensor.
+///   - Confidence: behavioural detection is statistical. Confidence is
+///     bounded by baseline maturity so a thin baseline can never produce
+///     a confident finding (see ai-diagnosis-design.md).
 public sealed record BehavioralFinding(
     string Id,
-    string SystemId,
     string DeviceId,
     string SensorId,
     BehavioralFindingSeverity Severity,
@@ -29,9 +37,7 @@ public sealed record BehavioralFinding(
     double Confidence,
     DateTimeOffset TimestampUtc);
 
-public enum BehavioralFindingSeverity { Notice, Warning, Critical }
-
-/// Caller can override the detector thresholds. All defaults are conservative.
+/// Caller may override the detector thresholds; all defaults are conservative.
 public sealed record BehavioralDetectionOptions(
     TimeSpan BaselineWindow,
     TimeSpan DetectionWindow,
@@ -47,4 +53,21 @@ public sealed record BehavioralDetectionOptions(
         WarningZ: 3.5,
         CriticalZ: 5.0,
         MinimumBaselineSamples: 60);
+}
+
+/// SensorCategories that are most informative for malware/behaviour-change
+/// detection (cryptominers, ransomware write bursts, exfiltration, dormant
+/// RATs that still move the needle on load or network). The demo CLI uses
+/// this to pre-filter; the engine itself scores any sensor it is handed.
+public static class BehavioralSensorFilter
+{
+    public static readonly IReadOnlySet<SensorCategory> MalwareRelevant =
+        new HashSet<SensorCategory>
+        {
+            SensorCategory.Load,
+            SensorCategory.Throughput,
+            SensorCategory.Memory,
+            SensorCategory.Power,
+            SensorCategory.Temperature,
+        };
 }

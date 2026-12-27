@@ -11,13 +11,9 @@ internal static class Program
         var opts = CliOptions.Parse(args);
         if (opts is null) { PrintUsage(); return 2; }
 
-        if (opts.Synthetic)
-        {
-            await RunSyntheticAsync(opts);
-            return 0;
-        }
-
-        return await RunAgainstDatabaseAsync(opts);
+        return opts.Synthetic
+            ? await RunSyntheticAsync(opts)
+            : await RunAgainstDatabaseAsync(opts);
     }
 
     private static async Task<int> RunAgainstDatabaseAsync(CliOptions opts)
@@ -45,21 +41,28 @@ internal static class Program
         Console.Error.WriteLine($"Reading from {reader.DatabasePath}");
         Console.Error.WriteLine($"SystemId: {systemId}");
         Console.Error.WriteLine($"Window:   last {opts.Hours:F0} h");
+        Console.Error.WriteLine(opts.AllCategories
+            ? "Filter:   all sensor categories"
+            : $"Filter:   malware-relevant categories ({string.Join(", ", BehavioralSensorFilter.MalwareRelevant)})");
         Console.Error.WriteLine();
 
         var sensors = await reader.ListSensorsAsync(systemId);
-        Console.Error.WriteLine($"Scanning {sensors.Count} sensor(s)…");
+        var scanned = opts.AllCategories
+            ? sensors
+            : sensors.Where(s => BehavioralSensorFilter.MalwareRelevant.Contains(s.Category)).ToArray();
+
+        Console.Error.WriteLine($"Scanning {scanned.Count} of {sensors.Count} sensor(s)…");
 
         var engine = new BehavioralFindingEngine();
         var now = DateTimeOffset.UtcNow;
         var from = now - TimeSpan.FromHours(opts.Hours);
         var findings = new List<BehavioralFinding>();
 
-        foreach (var sensor in sensors)
+        foreach (var sensor in scanned)
         {
-            var samples = await reader.GetTimeSeriesAsync(
+            var series = await reader.GetTimeSeriesAsync(
                 sensor.SystemId, sensor.SensorId, from, now, maximumPoints: 100_000);
-            findings.AddRange(engine.Analyze(sensor, samples));
+            findings.AddRange(engine.Analyze(sensor, series));
         }
 
         WriteFindings(findings, opts.OutputPath);
@@ -68,21 +71,20 @@ internal static class Program
         return 0;
     }
 
-    private static async Task RunSyntheticAsync(CliOptions opts)
+    private static async Task<int> RunSyntheticAsync(CliOptions opts)
     {
         Console.Error.WriteLine("Running against generated telemetry (--synthetic).");
         var engine = new BehavioralFindingEngine();
         var findings = new List<BehavioralFinding>();
 
         foreach (var scenario in SyntheticTelemetry.Scenarios())
-        {
             findings.AddRange(engine.Analyze(scenario.Sensor, scenario.Samples));
-        }
 
         WriteFindings(findings, opts.OutputPath);
         Console.Error.WriteLine();
         Console.Error.WriteLine($"Done. {findings.Count} finding(s) emitted.");
         await Task.CompletedTask;
+        return 0;
     }
 
     private static void WriteFindings(IReadOnlyList<BehavioralFinding> findings, string? outPath)
@@ -112,13 +114,15 @@ internal static class Program
             behavioural-anomaly findings as JSON on stdout. Read-only, non-destructive.
 
             Usage:
-              fixcore-behavioral-demo [--db <path>] [--system <id>] [--hours N] [--out findings.json]
+              fixcore-behavioral-demo [--db <path>] [--system <id>] [--hours N]
+                                      [--all-categories] [--out findings.json]
               fixcore-behavioral-demo --synthetic [--out findings.json]
 
             Defaults:
-              --db       %LocalAppData%\FixCore\data\fixcore.db
-              --system   most-recently-seen system in the database
-              --hours    24
+              --db               %LocalAppData%\FixCore\data\fixcore.db
+              --system           most-recently-seen system in the database
+              --hours            24
+              --all-categories   off (scans only Load, Throughput, Memory, Power, Temperature)
             """);
     }
 }
@@ -128,13 +132,14 @@ internal sealed record CliOptions(
     string? SystemId,
     double Hours,
     string? OutputPath,
-    bool Synthetic)
+    bool Synthetic,
+    bool AllCategories)
 {
     public static CliOptions? Parse(string[] args)
     {
         string? db = null, system = null, output = null;
         double hours = 24;
-        bool synthetic = false;
+        bool synthetic = false, allCategories = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -148,10 +153,11 @@ internal sealed record CliOptions(
                     break;
                 case "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--synthetic": synthetic = true; break;
+                case "--all-categories": allCategories = true; break;
                 case "-h": case "--help": return null;
                 default: return null;
             }
         }
-        return new CliOptions(db, system, hours, output, synthetic);
+        return new CliOptions(db, system, hours, output, synthetic, allCategories);
     }
 }

@@ -7,7 +7,8 @@ namespace FixCore.Behavioral.Infrastructure;
 /// (see SqliteFixCoreRepository.InitializeAsync): Sensors + SensorSamples.
 /// Opens the DB with Mode=ReadOnly so a running FixCore installation is
 /// never disturbed, and so this spike cannot violate the AGENTS.md rule
-/// against modifying operational state.
+/// against modifying operational state. On integration this type goes
+/// away entirely and the engine calls SqliteFixCoreRepository directly.
 public sealed class SqliteBehavioralTelemetryReader : IBehavioralTelemetryReader
 {
     public string DatabasePath { get; }
@@ -19,40 +20,40 @@ public sealed class SqliteBehavioralTelemetryReader : IBehavioralTelemetryReader
         DatabasePath = databasePath ?? DefaultDatabasePath();
     }
 
-    /// The exact path used by SqliteFixCoreRepository.
     public static string DefaultDatabasePath() =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "FixCore", "data", "fixcore.db");
 
-    public async Task<IReadOnlyList<BehavioralSensorDescriptor>> ListSensorsAsync(
+    public async Task<IReadOnlyList<SensorMetadata>> ListSensorsAsync(
         string systemId, CancellationToken cancellationToken = default)
     {
         await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT SensorId, DeviceId, Provider, Category, Name, Unit " +
+            "SELECT SensorId, DeviceId, Provider, Category, Name, Unit, HardwarePath " +
             "FROM Sensors WHERE SystemId = $system ORDER BY SensorId";
         command.Parameters.AddWithValue("$system", systemId);
 
-        var result = new List<BehavioralSensorDescriptor>();
+        var result = new List<SensorMetadata>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(new BehavioralSensorDescriptor(
-                SystemId: systemId,
-                DeviceId: reader.GetString(1),
+            result.Add(new SensorMetadata(
                 SensorId: reader.GetString(0),
+                DeviceId: reader.GetString(1),
+                SystemId: systemId,
                 Provider: reader.GetString(2),
-                Category: reader.GetString(3),
+                Category: ParseCategory(reader.GetString(3)),
                 Name: reader.GetString(4),
-                Unit: reader.GetString(5)));
+                Unit: reader.GetString(5),
+                HardwarePath: reader.GetString(6)));
         }
         return result;
     }
 
-    public async Task<IReadOnlyList<BehavioralSample>> GetTimeSeriesAsync(
+    public async Task<IReadOnlyList<TimeSeriesPoint>> GetTimeSeriesAsync(
         string systemId, string sensorId,
         DateTimeOffset fromUtc, DateTimeOffset toUtc,
         int maximumPoints = 10000, CancellationToken cancellationToken = default)
@@ -62,8 +63,6 @@ public sealed class SqliteBehavioralTelemetryReader : IBehavioralTelemetryReader
         await using var connection = new SqliteConnection(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         var command = connection.CreateCommand();
-        // Order ascending here (stream is chronological), matches
-        // FixCore's own GetTimeSeriesAsync semantics after its reverse step.
         command.CommandText =
             "SELECT Timestamp, Value FROM SensorSamples " +
             "WHERE SystemId = $system AND SensorId = $sensor " +
@@ -75,19 +74,17 @@ public sealed class SqliteBehavioralTelemetryReader : IBehavioralTelemetryReader
         command.Parameters.AddWithValue("$to", toUtc.ToString("O"));
         command.Parameters.AddWithValue("$limit", maximumPoints);
 
-        var samples = new List<BehavioralSample>();
+        var samples = new List<TimeSeriesPoint>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            samples.Add(new BehavioralSample(
+            samples.Add(new TimeSeriesPoint(
                 DateTimeOffset.Parse(reader.GetString(0)),
                 reader.GetDouble(1)));
         }
         return samples;
     }
 
-    /// Reads the single SystemId FixCore recorded for this machine.
-    /// Returns null if the DB has not been initialised yet.
     public async Task<string?> GetLocalSystemIdAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = new SqliteConnection(ConnectionString);
@@ -98,4 +95,9 @@ public sealed class SqliteBehavioralTelemetryReader : IBehavioralTelemetryReader
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result as string;
     }
+
+    private static SensorCategory ParseCategory(string raw) =>
+        Enum.TryParse<SensorCategory>(raw, ignoreCase: true, out var parsed)
+            ? parsed
+            : SensorCategory.Other;
 }
