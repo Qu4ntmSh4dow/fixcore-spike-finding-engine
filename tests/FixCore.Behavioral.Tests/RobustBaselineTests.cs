@@ -35,7 +35,6 @@ public class RobustBaselineTests
     [Fact]
     public void Robust_z_respects_direction()
     {
-        // Needs a non-degenerate MAD, otherwise z is 0 by design.
         double[] values = { 8, 9, 10, 10, 10, 10, 11, 12, 9, 11 };
         var (median, mad, _) = RobustBaseline.Compute(values);
         Assert.True(mad > 0, $"test data should have non-zero MAD, got {mad}");
@@ -52,5 +51,33 @@ public class RobustBaselineTests
         Assert.Equal(0, median);
         Assert.Equal(0, mad);
         Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public void Autocorrelation_on_white_noise_is_low()
+    {
+        var rng = new Random(7);
+        var samples = new double[300];
+        for (var i = 0; i < samples.Length; i++) samples[i] = rng.NextDouble();
+        var peak = RobustBaseline.AutocorrelationPeak(samples);
+        Assert.InRange(peak, 0, 0.3);
+    }
+
+    [Fact]
+    public void Autocorrelation_on_periodic_signal_is_high()
+    {
+        var samples = new double[300];
+        for (var i = 0; i < samples.Length; i++)
+            samples[i] = Math.Sin(2 * Math.PI * i / 30.0); // period 30 samples
+        var peak = RobustBaseline.AutocorrelationPeak(samples);
+        Assert.True(peak > 0.8, $"expected strong rhythm, got {peak}");
+    }
+
+    [Fact]
+    public void Autocorrelation_on_short_series_returns_zero()
+    {
+        double[] samples = { 1, 2, 3 };
+        var peak = RobustBaseline.AutocorrelationPeak(samples);
+        Assert.Equal(0.0, peak);
     }
 }
