@@ -1,144 +1,137 @@
-# FixCore.Behavioral — Spike
+# RiskGo — der stille Wächter
 
-A read-only behavioural-anomaly engine on top of the telemetry FixCore already
-collects. This is a **proposal spike** to be shown and discussed, not a merged
-feature. See "Integration path" below for how it drops into
-`marcograbitzky/FixCore-Development` without rework.
+Das hier ist der erste Baustein für RiskGo. RiskGo ist die Idee, FixCore
+beizubringen, Schadsoftware zu erkennen, die ein normales Antivirenprogramm
+nicht findet. Zum Beispiel heimliche Krypto-Miner, Ransomware während sie
+Dateien verschlüsselt, oder Programme die unbemerkt Daten verschicken.
 
-## What it does
+## Die Grundidee in einem Satz
 
-Reads the `Sensors` and `SensorSamples` tables of FixCore's own
-`%LocalAppData%\FixCore\data\fixcore.db` (no new collection, no new providers)
-and emits `BehavioralFinding` objects for sensors that are far from their own
-recent baseline.
+FixCore misst ohnehin die ganze Zeit, wie dein Rechner läuft (CPU-Last,
+Temperatur, Festplatten-Tempo, Netzwerk, Speicher). Dieser Baustein merkt
+sich, was bei dir normal ist, und schlägt Alarm wenn plötzlich etwas
+deutlich aus dem Rahmen fällt.
 
-Uses FixCore.Core names end-to-end. No new vocabulary where Core already
-has one:
+## Warum das wichtig ist
 
-| FixCore.Core name        | Where the spike uses it |
-|--------------------------|-------------------------|
-| `TimeSeriesPoint`        | input to the engine, output of the reader |
-| `SensorMetadata`         | sensor identity carried through the engine |
-| `SensorCategory`         | pre-filter to malware-relevant categories |
-| `IncidentSeverity`       | **severity on every finding** — 5 stepwise levels, same enum IncidentEngine already uses |
-| shape of `StorageFinding`| mirrored by `BehavioralFinding` |
+Ein klassischer Virenscanner schaut nach bekannten Schädlingen — er kennt
+die Steckbriefe. Neue oder gut getarnte Schädlinge haben keinen Steckbrief.
+Aber fast alle hinterlassen Spuren im Verhalten des Rechners:
 
-## Stepwise escalation (yellow → red)
+- Ein Krypto-Miner heizt die Grafikkarte dauerhaft auf, auch wenn du nur
+  Mails liest.
+- Ransomware schreibt wie verrückt auf die Festplatte, wenn sie Dateien
+  verschlüsselt.
+- Ein verstecktes Spionageprogramm meldet sich alle paar Minuten bei seinem
+  Server. Immer im gleichen Rhythmus.
 
-Every finding carries one of the existing `IncidentSeverity` levels. The
-engine combines three independent dimensions and all three must line up
-before it hits the red band:
+Genau solche Muster erkennt dieser Baustein, ganz ohne zu wissen was für
+ein Programm dahintersteckt.
 
-1. **Baseline maturity** — needs ≥ 600 samples (≈ 10 min at 1 Hz) before
-   the engine even looks for an anomaly. While that bar is not cleared the
-   engine stays silent; the UI reads this as "Learning".
-2. **Magnitude** — peak robust Z in the detection window.
-3. **Duration** — fraction of the detection window above the Notice-Z line.
-4. **Rhythm** — autocorrelation peak of the detection window (catches
-   periodic beacons, miner cadences, scripted write-bursts).
+## Wie der Alarm hochgeht
 
-Escalation table:
+Die Anzeige funktioniert wie eine Ampel mit fünf Stufen. Je mehr
+Verdachtsmomente zusammenkommen, desto höher springt sie.
 
-| Peak Z   | Duration | Rhythm   | Severity                   | UI meaning          |
-|----------|----------|----------|----------------------------|---------------------|
-| < Notice | any      | any      | *no finding*               | grey / nothing      |
-| ≥ Notice | short    | low      | `Info`                     | FYI, no indicator   |
-| ≥ Notice | ≥ 30 %   | low      | `Notice`                   | subtle note         |
-| ≥ Warning OR ≥ 30 % duration | —  | —   | `Warning`                  | **yellow**          |
-| ≥ Warning AND ≥ 50 % duration | — | —   | `High`                     | **red, steady**     |
-| ≥ Critical AND ≥ 50 % AND rhythm present | — | — | `Critical`      | **red, flashing**   |
+| Stufe             | Wann                                                             | Anzeige                |
+|-------------------|------------------------------------------------------------------|------------------------|
+| Lernen            | Noch nicht genug Daten um "normal" für deinen Rechner zu kennen  | grau, nichts blinkt    |
+| Alles gut         | Werte liegen im üblichen Rahmen                                  | nichts                 |
+| Info              | Kurz was auffällig, wahrscheinlich nichts                        | leise Notiz            |
+| Hinweis           | Auffällig, aber nicht dramatisch                                 | kleiner Punkt          |
+| **Warnung**       | Deutlich auffällig                                               | **gelb**               |
+| **Alarm**         | Deutlich auffällig und hält länger an                            | **rot, dauerhaft**     |
+| **Kritisch**      | Deutlich auffällig, hält lange an, und zeigt einen Rhythmus      | **rot, blinkend**      |
 
-Confidence is bounded by baseline maturity, so a thin baseline can never
-push a finding into the red band (`docs/ai-diagnosis-design.md`).
+**Für kritisch-rot-blinkend müssen drei Dinge gleichzeitig zutreffen:**
 
-## Demo output
+1. Der Wert ist stark aus dem Rahmen gefallen.
+2. Das geht seit mindestens der halben Beobachtungszeit so.
+3. Es gibt einen Rhythmus dahinter — zum Beispiel alle fünf Minuten wieder
+   ein Ausschlag.
 
-The spike's synthetic harness lines the four bands up directly:
+Erst wenn alle drei zutreffen wird das Symbol flashing rot. Ein einzelner
+kurzer Ausschlag reicht nicht. Das ist Absicht: Fehlalarme sollen selten
+sein.
 
-```
-Severity=Warning    Confidence=0.73  CPU package load (short spike)
-Severity=Critical   Confidence=1.00  Disk C: write throughput (sustained burst)
-Severity=Critical   Confidence=1.00  GPU load (sustained + rhythmic, looks like a miner beacon)
-```
+## Die Lernphase
 
-Quiet GPU temperature emits nothing, as expected.
+Jeder Rechner tickt anders. Was bei einem Gamer-PC normale GPU-Last ist,
+wäre bei einem Office-Laptop Alarm. Deshalb lernt der Baustein erst, was
+bei **deinem** Rechner üblich ist. Solange nicht genug Daten da sind,
+bleibt die Anzeige grau (Lernen).
 
-## Why this matters — the RiskGo line
+## Wo das Ganze hingehört
 
-End goal: a per-device risk score that surfaces malware classical AV misses.
-Cryptominers, ransomware in its encryption phase, dormant RATs that still move
-the needle on load, throughput, memory, or power. The behavioural finding
-engine is the first stage: it reduces 24 h of raw telemetry to a few trustworthy
-`BehavioralFinding` objects. The per-device score is aggregation on top,
-added once the findings are stable.
+Dieses Projekt ist ein **Vorschlag** für FixCore. Noch nicht Teil des
+Hauptprojekts. Die Idee: Marco anschauen lassen, Feedback einholen, dann
+in `FixCore-Development` einbauen.
 
-## Project layout (mirrors FixCore conventions)
+Der Code redet schon jetzt in den Begriffen, die FixCore intern benutzt
+(gleiche Namen für Sensoren, Messwerte und Warnstufen). Beim Einbauen muss
+nichts umbenannt werden.
 
-```
-src/
-  FixCore.Behavioral/                 Pure logic, net8.0, zero runtime deps.
-    BehavioralContracts.cs            IBehavioralTelemetryReader,
-                                       IBehavioralFindingEngine
-    BehavioralModels.cs               BehavioralFinding, Options, filter,
-                                       mirrored SensorCategory/SensorMetadata/
-                                       TimeSeriesPoint/IncidentSeverity
-                                       (dropped at integration)
-    RobustBaseline.cs                 Median + MAD + robust Z + autocorrelation
-    BehavioralFindingEngine.cs        Analyze(sensor, series) → findings
+## Ausprobieren
 
-  FixCore.Behavioral.Infrastructure/  Microsoft.Data.Sqlite, read-only.
-    SqliteBehavioralTelemetryReader.cs
-
-  FixCore.Behavioral.Demo/            CLI harness.
-    Program.cs                        --db / --synthetic / --hours / --out
-                                       / --all-categories
-    SyntheticTelemetry.cs             Four scenarios covering all four bands
-
-tests/
-  FixCore.Behavioral.Tests/           xUnit 2.5.3, 17 tests, all green.
-```
-
-## Try it
-
-Requires .NET 8 SDK.
+Braucht .NET 8 SDK.
 
 ```powershell
 dotnet restore
 dotnet build -c Release
 dotnet test  -c Release
 
-# Against a real FixCore installation (default: malware-relevant categories):
-dotnet run --project src\FixCore.Behavioral.Demo -c Release -- --hours 24 --out findings.json
-
-# Same but scan every sensor:
-dotnet run --project src\FixCore.Behavioral.Demo -c Release -- --all-categories
-
-# Without a FixCore DB present:
+# Mit Beispieldaten (ohne FixCore-Installation):
 dotnet run --project src\FixCore.Behavioral.Demo -c Release -- --synthetic
+
+# Gegen eine echte FixCore-Datenbank:
+dotnet run --project src\FixCore.Behavioral.Demo -c Release -- --hours 24 --out findings.json
 ```
 
-## Integration path (zero rename, zero rewrite)
+Die Beispieldaten zeigen alle vier Alarmstufen auf einen Blick: ein ruhiger
+Rechner (nichts), ein kurzer CPU-Ausschlag (gelb), ein länger anhaltender
+Festplatten-Ausschlag (rot), und ein rhythmischer GPU-Ausschlag der nach
+Krypto-Miner aussieht (rot blinkend).
 
-Every name in `FixCore.Behavioral` that already exists in `FixCore.Core` is a
-1:1 copy. At integration those copies go away and Core's own types take over
-without touching any signature.
+---
 
-| This repo                                            | Target in FixCore-Development |
-|------------------------------------------------------|-------------------------------|
-| `src/FixCore.Behavioral/BehavioralFindingEngine.cs`  | `src/FixCore.Core/` as-is |
-| `src/FixCore.Behavioral/BehavioralContracts.cs`      | `src/FixCore.Core/` as-is |
-| `src/FixCore.Behavioral/BehavioralModels.cs`         | `src/FixCore.Core/`, delete the mirrored `TimeSeriesPoint`, `SensorMetadata`, `SensorCategory`, `IncidentSeverity` (Core already has them all) |
-| `src/FixCore.Behavioral/RobustBaseline.cs`           | `src/FixCore.Core/` as-is |
-| `src/FixCore.Behavioral.Infrastructure/*`            | fold into `SqliteFixCoreRepository` (reuse the existing `GetTimeSeriesAsync`) |
-| `tests/FixCore.Behavioral.Tests/*.cs`                | `tests/FixCore.Tests/Behavioral/` |
+## Für Entwickler
 
-No new tables, no new providers, no new config knobs, no new enums. The
-`Demo` project is spike-only and does not migrate.
+Projektstruktur, lehnt sich an FixCore an:
 
-## Not a diagnosis
+```
+src/
+  FixCore.Behavioral/                 Reine Logik. net8.0, keine Laufzeit-Deps.
+  FixCore.Behavioral.Infrastructure/  Lesender SQLite-Zugriff auf fixcore.db.
+  FixCore.Behavioral.Demo/            CLI zum Ausprobieren.
+tests/
+  FixCore.Behavioral.Tests/           xUnit, 17 Tests, alle grün.
+```
 
-Every finding carries the sentence:
-> "This is a behavioural observation, not a definitive hardware diagnosis."
+Der Algorithmus kombiniert drei Signale:
 
-That is deliberate and matches how `StorageFindingEngine` phrases its own
-findings today (`docs/ai-diagnosis-design.md`).
+- **Stärke der Abweichung** — robuster Z-Score gegen Median und MAD der
+  Baseline. Robust, damit ein einzelner Ausreißer nicht die Baseline kippt.
+- **Dauer** — Anteil der Messpunkte im Detection-Fenster, die oberhalb der
+  Notice-Schwelle liegen.
+- **Rhythmus** — Autokorrelations-Peak im Detection-Fenster. Fängt
+  periodische Muster von Beacons, Minern, Schreib-Bursts.
+
+Die Severity ist `IncidentSeverity` aus `FixCore.Core.IncidentEngine`
+(Info, Notice, Warning, High, Critical). `BehavioralFinding` folgt dem
+Shape von `StorageFinding` plus `SensorId` und `Confidence`. Confidence ist
+durch die Baseline-Reife gedeckelt — eine dünne Baseline kann nie zu einer
+hohen Confidence führen (`docs/ai-diagnosis-design.md`).
+
+Integrations-Pfad: Die Dateien in `src/FixCore.Behavioral/` wandern 1:1
+nach `src/FixCore.Core/`. Die vier Kopien in `BehavioralModels.cs`
+(`TimeSeriesPoint`, `SensorMetadata`, `SensorCategory`, `IncidentSeverity`)
+werden gelöscht, weil Core sie bereits hat. Keine neuen Tabellen, keine
+neuen Provider, keine neuen Config-Keys.
+
+## Nicht als Diagnose gemeint
+
+Jeder Fund trägt den Satz:
+> "Das ist eine Verhaltensbeobachtung, keine Hardware-Diagnose."
+
+Das ist bewusst gewählt und entspricht der Linie, die `StorageFindingEngine`
+heute schon fährt.
