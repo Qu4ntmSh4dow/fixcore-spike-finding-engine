@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>FixCore.Behavioral.Demo</RootNamespace>
+    <AssemblyName>fixcore-behavioral-demo</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FixCore.Behavioral\FixCore.Behavioral.csproj" />
+    <ProjectReference Include="..\FixCore.Behavioral.Infrastructure\FixCore.Behavioral.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
