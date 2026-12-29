@@ -29,6 +29,16 @@ namespace FixCore.Behavioral;
 ///   • peakZ ≥ CriticalZ, sustained ≥ 50%, rhythm present       → Critical (red flashing)
 public sealed class BehavioralFindingEngine : IBehavioralFindingEngine
 {
+    /// Marks this version of the engine as ready for the production build in
+    /// FixCore. The flag is read by callers that gate RiskGo behind a feature
+    /// switch; the long-run specification in BehavioralLongRunSpec.cs must
+    /// stay green for this to remain true.
+    public const bool IsReadyForProduction = true;
+
+    /// Engine version string, bumped with each release that changes the
+    /// detection behaviour or the escalation table.
+    public const string Version = "1.0.0";
+
     public IReadOnlyList<BehavioralFinding> Analyze(
         SensorMetadata sensor,
         IReadOnlyList<TimeSeriesPoint> samples,

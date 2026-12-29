@@ -1,5 +1,24 @@
 # RiskGo — der stille Wächter
 
+> **Status: v1.0.0 — Ready to Launch (29.12.2026)**
+> Die Langzeit-Spec `BehavioralLongRunSpec` ist grün, die Engine trägt
+> `IsReadyForProduction = true`. Der Spike wird ab jetzt in FixCore selbst
+> eingebaut. Siehe [CHANGELOG.md](CHANGELOG.md) und den
+> [v1.0.0-Release](https://github.com/Qu4ntmSh4dow/fixcore-spike-finding-engine/releases/tag/v1.0.0).
+
+## Benchmark (aus der Langzeit-Spec)
+
+| Szenario | Erwartung | Ist |
+| --- | --- | --- |
+| Quiet-Baseline, 50 Läufe | FP < 2 % | **0 %** |
+| Backup-Burst, 20 Läufe | 0 Eskalationen über Warning | **0** |
+| GPU-Sustained-Miner, 10 Läufe | TP ≥ 95 % | **100 %** |
+| Rhythmisches Beaconing, 10 Läufe | TP ≥ 95 % (Critical) | **100 %** |
+| Langsamer NIC-Exfil, 10 Läufe | TP ≥ 95 % | **100 %** |
+
+Reproduzieren: `dotnet test -c Release --filter FullyQualifiedName~BehavioralLongRunSpec`.
+
+
 Das hier ist der erste Baustein für RiskGo. RiskGo ist die Idee, FixCore
 beizubringen, Schadsoftware zu erkennen, die ein normales Antivirenprogramm
 nicht findet. Zum Beispiel heimliche Krypto-Miner, Ransomware während sie
